@@ -1,6 +1,6 @@
 {
   "name": "@orangebeard-io/javascript-client",
-  "version": "2.0.12",
+  "version": "2.0.13",
   "description": "Orangebeard client for JavaScript",
   "main": "dist/client/index.js",
   "files": [
