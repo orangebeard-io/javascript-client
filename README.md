@@ -49,13 +49,15 @@ Make sure to have typescript installed.
 Usually, the client is used from a listener that connects the client to a test tool. Listeners can provide their own OrangebeardParameters object.  
 If no configuration object is provided, the client will try to auto-configure in the following ways: 
 
+The token is a personal access token with the `Listener` scope (`obp_...`). The listener token (UUID) still works, but is deprecated and stops working on 1 April 2027.
+
 ### orangebeard.json
 
 Look for a config file named `orangebeard.json` in the current working directory or higher in the hierarchy (it will scan all the way up to `/`). The json file is expected to contain an OrangebeardParameters object: 
  ```json
  {
 	"endpoint": "https://my.orangebeard.app",
-	"token": "xxxxxxxxxxxxx-xxxx-xxxx-xxxxxxxxxxxx",
+	"token": "obp_YOUR_TOKEN",
 	"project": "my-project",
 	"testset": "Test set name",
 	"description": "Test run description",
@@ -77,7 +79,7 @@ The auto config will scan for environment variables:
 
  ```shell
  ORANGEBEARD_ENDPOINT=https://company.orangebeard.app
- ORANGEBEARD_TOKEN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX
+ ORANGEBEARD_TOKEN=obp_YOUR_TOKEN
  ORANGEBEARD_PROJECT=piet_personal
  ORANGEBEARD_TESTSET=piet_TEST_EXAMPLE
  ORANGEBEARD_DESCRIPTION=My awesome testrun
