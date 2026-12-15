@@ -5,6 +5,7 @@ import https from 'https';
 
 import { StartTestRun } from './models/StartTestRun';
 import { FinishTestRun } from './models/FinishTestRun';
+import { FinishTestRunResult, FinishTestRunStatus } from './models/FinishTestRunResult';
 import { Suite } from './models/Suite';
 import { StartSuite } from './models/StartSuite';
 import { StartTest } from './models/StartTest';
@@ -17,6 +18,7 @@ import { ClientOptions, resolveClientOptions } from './models/ClientOptions';
 import { applyRetry } from './util/retry';
 import { isRetryable } from './util/retryPolicy';
 import { applyConcurrencyLimit } from './util/concurrency';
+import { appendRunInfo } from './util/runInfoFile';
 
 type HttpHeaders = {
   [key: string]: string;
@@ -24,10 +26,25 @@ type HttpHeaders = {
 
 const USER_AGENT_BASE = 'orangebeard-javascript-client';
 
+// the statuses a server can answer; NOT_STARTED is client side only
+const SERVER_STATUSES: ReadonlyArray<FinishTestRunStatus> = [
+  'ACCEPTED',
+  'QUEUED',
+  'ALREADY_FINISHED',
+  'NOT_FOUND',
+];
+
 export default class OrangebeardClient {
   private readonly accessToken: string;
 
   private readonly projectName: string;
+
+  private readonly rawProjectName: string;
+
+  private readonly endpoint: string;
+
+  /** HTTP status or error class of the failed start; never the token */
+  private startFailureReason: string | undefined;
 
   private connectionWithOrangebeardIsValid: boolean;
 
@@ -49,6 +66,8 @@ export default class OrangebeardClient {
   ) {
     this.accessToken = accessToken;
     this.projectName = encodeURIComponent(projectName ?? '');
+    this.rawProjectName = projectName ?? '';
+    this.endpoint = (baseURL ?? '').replace(/\/+$/, '');
     this.connectionWithOrangebeardIsValid = OrangebeardClient.checkConfiguration(
       baseURL,
       accessToken,
@@ -191,8 +210,11 @@ export default class OrangebeardClient {
         );
         return response.data ?? null;
       } catch (error) {
+        this.startFailureReason = OrangebeardClient.failureReason(error);
         this.handleError(error, true);
       }
+    } else {
+      this.startFailureReason ??= 'The Orangebeard configuration is incomplete';
     }
     return null;
   }
@@ -218,20 +240,96 @@ export default class OrangebeardClient {
     return null;
   }
 
-  public async finishTestRun(testRunUUID: UUID, finishTestRun: FinishTestRun): Promise<void> {
-    if (this.connectionWithOrangebeardIsValid) {
-      try {
-        await this.httpClient.put(
-          `/listener/v3/${this.projectName}/test-run/finish/${testRunUUID}`,
-          finishTestRun,
-          {
-            headers: OrangebeardClient.getAuthorizationHeaders(String(this.accessToken)),
-          },
-        );
-      } catch (error) {
-        this.handleError(error);
+  /**
+   * Finishes the run and reports what Orangebeard answered: whether the run is known, its id and a link.
+   * Logs the outcome and, when ORANGEBEARD_RUN_INFO_FILE is set, appends a line to that file.
+   * Never rejects. Resolves to UNKNOWN (and writes no line) when the finish was skipped or failed.
+   */
+  public async finishTestRun(
+    testRunUUID: UUID,
+    finishTestRun: FinishTestRun,
+  ): Promise<FinishTestRunResult> {
+    if (!this.connectionWithOrangebeardIsValid) {
+      return { testRunUUID, testRunId: null, status: 'UNKNOWN', url: null };
+    }
+    try {
+      const response = await this.httpClient.put(
+        `/listener/v3/${this.projectName}/test-run/finish/${testRunUUID}`,
+        finishTestRun,
+        {
+          headers: OrangebeardClient.getAuthorizationHeaders(String(this.accessToken)),
+        },
+      );
+      const result = this.parseFinishResult(testRunUUID, response.data);
+      this.reportFinishResult(result);
+      return result;
+    } catch (error) {
+      this.handleError(error);
+      return { testRunUUID, testRunId: null, status: 'UNKNOWN', url: null };
+    }
+  }
+
+  /**
+   * Records that the run could not be started, so there was nothing to finish: logs a warning and, when
+   * ORANGEBEARD_RUN_INFO_FILE is set, appends a NOT_STARTED line with the reason.
+   */
+  public recordRunNotStarted(): FinishTestRunResult {
+    const reason = this.startFailureReason ?? 'The run was not started';
+    const result: FinishTestRunResult = {
+      testRunUUID: null,
+      testRunId: null,
+      status: 'NOT_STARTED',
+      url: null,
+    };
+    console.warn(`Orangebeard: the test run was not started, so it is not recorded (${reason})`);
+    appendRunInfo(result, this.rawProjectName, this.endpoint, reason);
+    return result;
+  }
+
+  /** Never throws: anything unexpected in the body results in UNKNOWN. */
+  private parseFinishResult(testRunUUID: UUID, body: unknown): FinishTestRunResult {
+    let status: FinishTestRunStatus = 'UNKNOWN';
+    let testRunId: number | null = null;
+    if (body !== null && typeof body === 'object' && !Array.isArray(body)) {
+      const { status: rawStatus, testRunId: rawId } = body as Record<string, unknown>;
+      if (SERVER_STATUSES.includes(rawStatus as FinishTestRunStatus)) {
+        status = rawStatus as FinishTestRunStatus;
+      }
+      if (typeof rawId === 'number' && Number.isInteger(rawId)) {
+        testRunId = rawId;
       }
     }
+    const url =
+      testRunId === null
+        ? null
+        : `${this.endpoint}/p/${this.projectName}/test-results/${testRunId}`;
+    return { testRunUUID, testRunId, status, url };
+  }
+
+  private reportFinishResult(result: FinishTestRunResult): void {
+    if (
+      result.status === 'ACCEPTED' ||
+      result.status === 'QUEUED' ||
+      result.status === 'ALREADY_FINISHED'
+    ) {
+      console.log(
+        result.url
+          ? `Orangebeard: test run ${result.testRunId} recorded: ${result.url}`
+          : `Orangebeard: test run ${result.testRunUUID} recorded (${result.status})`,
+      );
+    } else if (result.status === 'NOT_FOUND') {
+      console.warn(
+        `Orangebeard: test run ${result.testRunUUID} is not known by Orangebeard; its results were not recorded`,
+      );
+    }
+    appendRunInfo(result, this.rawProjectName, this.endpoint);
+  }
+
+  private static failureReason(error: unknown): string {
+    if (axios.isAxiosError(error)) {
+      return error.response?.status ? `HTTP ${error.response.status}` : error.code ?? error.name;
+    }
+    return error instanceof Error ? error.name : 'Error';
   }
 
   public async startSuite(suite: StartSuite): Promise<Array<Suite>> {

@@ -1,0 +1,16 @@
+{
+	"endpoint": "https://test.orangebeard-staging.app",
+	"token": "aab43e6d-faec-4367-a221-17c6fab4e7cb",
+	"project": "listeners",
+	"testset": "js client integrationtest",
+	"description": "All methods",
+	"attributes": [
+		{
+			"key": "Key 1",
+			"value": "Some value"
+		},
+		{
+			"value": "Tag value"
+		}
+	]
+}

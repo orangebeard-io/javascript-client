@@ -18,6 +18,7 @@ import * as ClientOptionsModule from './models/ClientOptions';
 import * as FinishStepModule from './models/FinishStep';
 import * as FinishTestModule from './models/FinishTest';
 import * as FinishTestRunModule from './models/FinishTestRun';
+import * as FinishTestRunResultModule from './models/FinishTestRunResult';
 import * as LogModule from './models/Log';
 import * as OrangebeardParametersModule from './models/OrangebeardParameters';
 import * as StartStepModule from './models/StartStep';
@@ -44,6 +45,8 @@ namespace OrangebeardAsyncV3Client {
   export type ChangedComponent = ChangedComponentModule.ChangedComponent;
   export type ClientOptions = ClientOptionsModule.ClientOptions;
   export type FinishTestRun = FinishTestRunModule.FinishTestRun;
+  export type FinishTestRunResult = FinishTestRunResultModule.FinishTestRunResult;
+  export type FinishTestRunStatus = FinishTestRunResultModule.FinishTestRunStatus;
   export type OrangebeardParameters = OrangebeardParametersModule.OrangebeardParameters;
   export type StartStep = StartStepModule.StartStep;
   export type StartSuite = StartSuiteModule.StartSuite;
