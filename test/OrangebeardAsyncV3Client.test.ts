@@ -83,7 +83,9 @@ describe('OrangebeardAsyncV3Client', () => {
       client.log(logFor(run, UNKNOWN_UUID));
       client.finishTest(UNKNOWN_UUID, finishTestFor(run));
 
-      await expect(client.finishTestRun(run, finishTestRun)).resolves.toBeUndefined();
+      await expect(client.finishTestRun(run, finishTestRun)).resolves.toMatchObject({
+        status: 'UNKNOWN',
+      });
       expect(finish.isDone()).toBe(true);
     });
 
@@ -102,7 +104,9 @@ describe('OrangebeardAsyncV3Client', () => {
       const test = client.startTest(startTestFor(run, suite));
       client.finishTest(test, finishTestFor(run));
 
-      expect(await withinMs(client.finishTestRun(run, finishTestRun), 2000)).toBeUndefined();
+      expect(await withinMs(client.finishTestRun(run, finishTestRun), 2000)).toMatchObject({
+        status: 'UNKNOWN',
+      });
       expect(finish.isDone()).toBe(true);
     });
 

@@ -3,6 +3,7 @@ import { randomUUID, UUID } from 'crypto';
 import OrangebeardClient from './OrangebeardClient';
 import { StartTestRun } from './models/StartTestRun';
 import { FinishTestRun } from './models/FinishTestRun';
+import { FinishTestRunResult } from './models/FinishTestRunResult';
 import { StartSuite } from './models/StartSuite';
 import { StartTest } from './models/StartTest';
 import { FinishTest } from './models/FinishTest';
@@ -214,7 +215,10 @@ export default class OrangebeardAsyncV3Client {
    * run. Requests still pending after the deadline are abandoned so the test process is not held
    * up by a slow or unreachable Orangebeard.
    */
-  public async finishTestRun(testRunUUID: UUID, finishTestRun: FinishTestRun): Promise<void> {
+  public async finishTestRun(
+    testRunUUID: UUID,
+    finishTestRun: FinishTestRun,
+  ): Promise<FinishTestRunResult> {
     const pending = Array.from(this.unsettled);
     if (pending.length > 0) {
       const plural = pending.length === 1 ? '' : 's';
@@ -239,13 +243,12 @@ export default class OrangebeardAsyncV3Client {
     this.releaseAll();
     if (!actualTestRunUUID) {
       console.error('Orangebeard test run was not started; it cannot be finished.');
-      return;
+      return this.client.recordRunNotStarted();
     }
     console.log('All done! Finishing Run...');
-    await OrangebeardAsyncV3Client.safe(
-      this.client.finishTestRun(actualTestRunUUID, finishTestRun),
-    );
+    const result = await this.client.finishTestRun(actualTestRunUUID, finishTestRun);
     console.log('Test Run Finished!');
+    return result;
   }
 
   /**
