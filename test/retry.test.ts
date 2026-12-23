@@ -37,18 +37,25 @@ describe('applyRetry', () => {
   it('stops waiting for the next attempt when the request is aborted, and does not send it', async () => {
     const retried = nock(baseURL).get('/x').reply(500).get('/x').reply(200);
     const client = axios.create({ baseURL });
-    applyRetry(client, { retries: 2, retryDelay: () => 3000 });
+    applyRetry(client, { retries: 2, retryDelay: () => 3210 });
+    const setTimer = jest.spyOn(global, 'setTimeout');
     const clearTimer = jest.spyOn(global, 'clearTimeout');
     const controller = new AbortController();
-    setTimeout(() => controller.abort(), 100);
+    const retryTimer = () =>
+      setTimer.mock.results[setTimer.mock.calls.findIndex(([, ms]) => ms === 3210)]?.value;
+    const abortOnceWaiting = setInterval(() => retryTimer() && controller.abort(), 10);
 
     const startedAt = Date.now();
     const error = await client.get('/x', { signal: controller.signal }).catch((e) => e);
 
+    clearInterval(abortOnceWaiting);
+
     expect(axios.isCancel(error)).toBe(true);
     expect(Date.now() - startedAt).toBeLessThan(1500);
-    expect(clearTimer).toHaveBeenCalled(); // a pending timer would keep the process alive
+    // a retry timer that is still pending would keep the process alive
+    expect(clearTimer.mock.calls.some(([timer]) => timer === retryTimer())).toBe(true);
     expect(retried.isDone()).toBe(false);
+    setTimer.mockRestore();
     clearTimer.mockRestore();
   });
 
