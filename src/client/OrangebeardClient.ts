@@ -6,6 +6,7 @@ import https from 'https';
 import { StartTestRun } from './models/StartTestRun';
 import { FinishTestRun } from './models/FinishTestRun';
 import { FinishTestRunResult, FinishTestRunStatus } from './models/FinishTestRunResult';
+import { TestRunState } from './models/TestRunState';
 import { Suite } from './models/Suite';
 import { StartSuite } from './models/StartSuite';
 import { StartTest } from './models/StartTest';
@@ -33,6 +34,16 @@ const SERVER_STATUSES: ReadonlyArray<FinishTestRunStatus> = [
   'ALREADY_FINISHED',
   'NOT_FOUND',
 ];
+
+const TEST_RUN_STATES: ReadonlyArray<TestRunState> = [
+  'RUNNING',
+  'FINISHED',
+  'PROCESSED',
+  'UNKNOWN',
+];
+
+/** A state lookup never takes longer than this, retries included: callers wait for it before reporting. */
+const TEST_RUN_STATE_TIMEOUT_MS = 10_000;
 
 export default class OrangebeardClient {
   private readonly accessToken: string;
@@ -196,6 +207,53 @@ export default class OrangebeardClient {
     this.abandoned = true;
     this.abortController.abort();
     this.abortController = new AbortController();
+  }
+
+  /**
+   * Asks whether a run is still open, for example before reporting to a run that another process
+   * started. Never rejects and never disables reporting.
+   * @returns null when there is no usable answer (older server, no access, unreachable, timeout)
+   */
+  public async getTestRunState(testRunUUID: UUID): Promise<TestRunState | null> {
+    if (!this.acceptsRequests()) {
+      return null;
+    }
+    // Stops at the deadline or when pending requests are abandoned, whichever comes first. The
+    // signal alone is not enough: a request that waits for a slot or a retry only notices it later.
+    const lookup = new AbortController();
+    const clientSignal = this.abortController.signal;
+    const stop = () => lookup.abort();
+    const deadline = setTimeout(stop, TEST_RUN_STATE_TIMEOUT_MS);
+    clientSignal.addEventListener('abort', stop, { once: true });
+    const stopped = new Promise<null>((resolve) => {
+      lookup.signal.addEventListener('abort', () => resolve(null), { once: true });
+    });
+
+    try {
+      return await Promise.race([this.requestTestRunState(testRunUUID, lookup.signal), stopped]);
+    } finally {
+      clearTimeout(deadline);
+      clientSignal.removeEventListener('abort', stop);
+    }
+  }
+
+  private async requestTestRunState(
+    testRunUUID: UUID,
+    signal: AbortSignal,
+  ): Promise<TestRunState | null> {
+    try {
+      const response: AxiosResponse<{ state?: TestRunState } | null> = await this.httpClient.get(
+        `/listener/v3/${this.projectName}/test-run/state/${encodeURIComponent(testRunUUID)}`,
+        {
+          headers: OrangebeardClient.getAuthorizationHeaders(String(this.accessToken)),
+          signal,
+        },
+      );
+      const state = response.data?.state;
+      return state !== undefined && TEST_RUN_STATES.includes(state) ? state : null;
+    } catch {
+      return null;
+    }
   }
 
   public async startTestRun(testRun: StartTestRun): Promise<UUID | null> {

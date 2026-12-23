@@ -26,6 +26,7 @@ import * as StartSuiteModule from './models/StartSuite';
 import * as StartTestModule from './models/StartTest';
 import * as StartTestRunModule from './models/StartTestRun';
 import * as SuiteModule from './models/Suite';
+import * as TestRunStateModule from './models/TestRunState';
 import * as SUTComponentModule from './models/SUTComponent';
 
 /** The public client; see OrangebeardAsyncV3Client in ./OrangebeardAsyncV3Client. */
@@ -52,6 +53,7 @@ namespace OrangebeardAsyncV3Client {
   export type StartSuite = StartSuiteModule.StartSuite;
   export type StartTestRun = StartTestRunModule.StartTestRun;
   export type Suite = SuiteModule.Suite;
+  export type TestRunState = TestRunStateModule.TestRunState;
 
   // models with enums: type and value (e.g. StartTest.TestType.TEST)
   export import FinishStep = FinishStepModule.FinishStep;
