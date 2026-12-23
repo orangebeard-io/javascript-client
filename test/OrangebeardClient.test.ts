@@ -347,7 +347,7 @@ describe('OrangebeardClient configuration checks (issue 14)', () => {
     ['endpoint', 'ftp://ob.test', 'token', project],
     ['project', 'https://ob.test', 'token', undefined],
   ])(
-    'reports a missing or invalid %s once and sends nothing',
+    'reports a missing or invalid %s once and sends nothing (endpoint: %s)',
     async (field, endpoint, token, projectName) => {
       const scope = nock(/.*/).post(/.*/).reply(200, 'run');
       const client = new OrangebeardClient(endpoint, token, projectName);
