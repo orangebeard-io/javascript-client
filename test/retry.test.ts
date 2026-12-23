@@ -34,6 +34,24 @@ describe('applyRetry', () => {
     expect(delays).toEqual([1, 2]);
   });
 
+  it('stops waiting for the next attempt when the request is aborted, and does not send it', async () => {
+    const retried = nock(baseURL).get('/x').reply(500).get('/x').reply(200);
+    const client = axios.create({ baseURL });
+    applyRetry(client, { retries: 2, retryDelay: () => 3000 });
+    const clearTimer = jest.spyOn(global, 'clearTimeout');
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 100);
+
+    const startedAt = Date.now();
+    const error = await client.get('/x', { signal: controller.signal }).catch((e) => e);
+
+    expect(axios.isCancel(error)).toBe(true);
+    expect(Date.now() - startedAt).toBeLessThan(1500);
+    expect(clearTimer).toHaveBeenCalled(); // a pending timer would keep the process alive
+    expect(retried.isDone()).toBe(false);
+    clearTimer.mockRestore();
+  });
+
   it('resends the request body on retry', async () => {
     let body: unknown;
     nock(baseURL)

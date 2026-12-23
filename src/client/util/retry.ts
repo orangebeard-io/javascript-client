@@ -8,9 +8,20 @@ export type RetryOptions = {
 
 type RetryableConfig = InternalAxiosRequestConfig & { __retryCount?: number };
 
-const sleep = (ms: number) =>
+/** Ends early when the request is aborted: a timer that is still pending keeps the process alive. */
+const sleep = (ms: number, signal: InternalAxiosRequestConfig['signal']) =>
   new Promise<void>((resolve) => {
-    setTimeout(resolve, ms);
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener?.('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener?.('abort', done);
   });
 
 /**
@@ -31,11 +42,11 @@ export function applyRetry(client: AxiosInstance, options: RetryOptions): void {
     }
 
     config.__retryCount = retryCount;
-    await sleep(options.retryDelay(retryCount));
+    await sleep(options.retryDelay(retryCount), config.signal);
     // conditions may have changed while backing off (e.g. reporting was disabled meanwhile)
     if (!shouldRetry()) {
       throw error;
     }
-    return client.request(config);
+    return client.request(config); // an aborted request is cancelled here, without being sent
   });
 }
