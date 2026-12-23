@@ -62,18 +62,82 @@ describe('getTestRunState', () => {
     expect(await newClient().getTestRunState(RUN)).toBeNull();
   });
 
-  it('gives up when the answer takes too long', async () => {
-    const timeout = jest.spyOn(AbortSignal, 'timeout');
-    timeout.mockImplementation(() => {
-      const controller = new AbortController();
-      setTimeout(() => controller.abort(), 50);
-      return controller.signal;
+  describe('deadline', () => {
+    /** Makes the 10 second deadline pass after 50 ms; other timers are left alone. */
+    const shortenDeadline = () => {
+      const original = global.setTimeout;
+      jest
+        .spyOn(global, 'setTimeout')
+        .mockImplementation(((callback: () => void, ms?: number) =>
+          original(callback, ms === 10_000 ? 50 : ms)) as typeof setTimeout);
+    };
+
+    const elapsed = async (lookup: Promise<unknown>) => {
+      const startedAt = Date.now();
+      expect(await lookup).toBeNull();
+      return Date.now() - startedAt;
+    };
+
+    it('gives up when the answer takes too long', async () => {
+      shortenDeadline();
+      nock(baseURL)
+        .get(`${api}/test-run/state/${RUN}`)
+        .delay(3000)
+        .reply(200, { state: 'RUNNING' });
+
+      expect(await elapsed(newClient().getTestRunState(RUN))).toBeLessThan(1000);
     });
+
+    it('gives up while backing off before a retry', async () => {
+      shortenDeadline();
+      nock(baseURL).get(`${api}/test-run/state/${RUN}`).times(10).reply(500);
+      const client = new OrangebeardClient(baseURL, 'token', 'my project', undefined, {
+        retryBaseDelayMs: 1500,
+      });
+
+      expect(await elapsed(client.getTestRunState(RUN))).toBeLessThan(1000);
+    });
+
+    it('gives up while waiting for a free request slot, without sending the request later', async () => {
+      shortenDeadline();
+      nock(baseURL).post(`${api}/test-run/start`).delay(1500).reply(201, JSON.stringify(NEW_RUN));
+      const state = nock(baseURL)
+        .get(`${api}/test-run/state/${RUN}`)
+        .reply(200, { state: 'RUNNING' });
+      const client = new OrangebeardClient(baseURL, 'token', 'my project', undefined, {
+        maxConcurrentRequests: 1,
+        requestTimeoutMs: 9_000, // the default equals the shortened deadline
+      });
+      const started = client.startTestRun(start);
+
+      expect(await elapsed(client.getTestRunState(RUN))).toBeLessThan(1000);
+      expect(await started).toBe(NEW_RUN);
+
+      // the abandoned lookup must have given its slot back
+      nock(baseURL).post(`${api}/test-run/start`).reply(201, JSON.stringify(NEW_RUN));
+      expect(await client.startTestRun(start)).toBe(NEW_RUN);
+      expect(state.isDone()).toBe(false);
+    });
+  });
+
+  it('stops when pending requests are abandoned, and frees its request slot', async () => {
     nock(baseURL).get(`${api}/test-run/state/${RUN}`).delay(3000).reply(200, { state: 'RUNNING' });
+    nock(baseURL)
+      .put(`${api}/test-run/finish/${RUN}`)
+      .reply(200, { testRunUUID: RUN, testRunId: 1, status: 'ACCEPTED' });
+    const client = new OrangebeardClient(baseURL, 'token', 'my project', undefined, {
+      maxConcurrentRequests: 1,
+    });
 
     const startedAt = Date.now();
-    expect(await newClient().getTestRunState(RUN)).toBeNull();
-    expect(Date.now() - startedAt).toBeLessThan(2000);
-    expect(timeout).toHaveBeenCalledWith(10_000);
+    const lookup = client.getTestRunState(RUN);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    client.abandonPendingRequests();
+
+    expect(await lookup).toBeNull();
+    await client.finishTestRun(RUN, { endTime: new Date().toISOString() });
+    expect(Date.now() - startedAt).toBeLessThan(1000);
   });
 });

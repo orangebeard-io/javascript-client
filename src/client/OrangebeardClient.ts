@@ -42,7 +42,7 @@ const TEST_RUN_STATES: ReadonlyArray<TestRunState> = [
   'UNKNOWN',
 ];
 
-/** After this, a state request is not sent or retried anymore: callers wait for it before reporting. */
+/** A state lookup never takes longer than this, retries included: callers wait for it before reporting. */
 const TEST_RUN_STATE_TIMEOUT_MS = 10_000;
 
 export default class OrangebeardClient {
@@ -218,12 +218,35 @@ export default class OrangebeardClient {
     if (!this.acceptsRequests()) {
       return null;
     }
+    // Stops at the deadline or when pending requests are abandoned, whichever comes first. The
+    // signal alone is not enough: a request that waits for a slot or a retry only notices it later.
+    const lookup = new AbortController();
+    const clientSignal = this.abortController.signal;
+    const stop = () => lookup.abort();
+    const deadline = setTimeout(stop, TEST_RUN_STATE_TIMEOUT_MS);
+    clientSignal.addEventListener('abort', stop, { once: true });
+    const stopped = new Promise<null>((resolve) => {
+      lookup.signal.addEventListener('abort', () => resolve(null), { once: true });
+    });
+
+    try {
+      return await Promise.race([this.requestTestRunState(testRunUUID, lookup.signal), stopped]);
+    } finally {
+      clearTimeout(deadline);
+      clientSignal.removeEventListener('abort', stop);
+    }
+  }
+
+  private async requestTestRunState(
+    testRunUUID: UUID,
+    signal: AbortSignal,
+  ): Promise<TestRunState | null> {
     try {
       const response: AxiosResponse<{ state?: TestRunState } | null> = await this.httpClient.get(
         `/listener/v3/${this.projectName}/test-run/state/${encodeURIComponent(testRunUUID)}`,
         {
           headers: OrangebeardClient.getAuthorizationHeaders(String(this.accessToken)),
-          signal: AbortSignal.timeout(TEST_RUN_STATE_TIMEOUT_MS),
+          signal,
         },
       );
       const state = response.data?.state;
